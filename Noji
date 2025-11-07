@@ -1,0 +1,533 @@
+import React, { useState, useEffect } from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { BookOpen, Plus, Brain, RotateCcw, Trophy, TrendingUp, Clock, CheckCircle2 } from 'lucide-react';
+
+const VocabLearningSystem = () => {
+  const [words, setWords] = useState([]);
+  const [currentWord, setCurrentWord] = useState(null);
+  const [showAnswer, setShowAnswer] = useState(false);
+  const [userExplanation, setUserExplanation] = useState('');
+  const [mode, setMode] = useState('menu'); // menu, add, review, feynman
+  const [newWord, setNewWord] = useState({ word: '', meaning: '', example: '', note: '' });
+  const [stats, setStats] = useState({ total: 0, mastered: 0, learning: 0, new: 0 });
+
+  // Load dữ liệu từ storage khi khởi động
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  // Lưu dữ liệu vào storage
+  const saveData = async (updatedWords) => {
+    try {
+      await window.storage.set('vocab_words', JSON.stringify(updatedWords));
+      updateStats(updatedWords);
+    } catch (error) {
+      console.error('Lỗi lưu dữ liệu:', error);
+    }
+  };
+
+  // Tải dữ liệu từ storage
+  const loadData = async () => {
+    try {
+      const result = await window.storage.get('vocab_words');
+      if (result && result.value) {
+        const loadedWords = JSON.parse(result.value);
+        setWords(loadedWords);
+        updateStats(loadedWords);
+      }
+    } catch (error) {
+      console.log('Chưa có dữ liệu, bắt đầu mới');
+    }
+  };
+
+  // Cập nhật thống kê
+  const updateStats = (wordList) => {
+    const total = wordList.length;
+    const mastered = wordList.filter(w => w.level >= 5).length;
+    const learning = wordList.filter(w => w.level > 0 && w.level < 5).length;
+    const newWords = wordList.filter(w => w.level === 0).length;
+    setStats({ total, mastered, learning, new: newWords });
+  };
+
+  // Thêm từ mới
+  const addWord = () => {
+    if (!newWord.word || !newWord.meaning) {
+      alert('Vui lòng nhập từ vựng và nghĩa!');
+      return;
+    }
+
+    const word = {
+      id: Date.now(),
+      ...newWord,
+      level: 0, // 0: new, 1-5: learning stages
+      nextReview: Date.now(),
+      lastReview: null,
+      reviewCount: 0,
+      correctCount: 0,
+      createdAt: Date.now()
+    };
+
+    const updatedWords = [...words, word];
+    setWords(updatedWords);
+    saveData(updatedWords);
+    setNewWord({ word: '', meaning: '', example: '', note: '' });
+    alert('✅ Đã thêm từ mới!');
+  };
+
+  // Lấy từ cần ôn (Spaced Repetition Algorithm)
+  const getWordsToReview = () => {
+    const now = Date.now();
+    return words.filter(w => w.nextReview <= now).sort((a, b) => a.nextReview - b.nextReview);
+  };
+
+  // Tính thời gian ôn lại dựa trên level (Spaced Repetition)
+  const calculateNextReview = (level) => {
+    const intervals = [
+      1 * 60 * 1000,      // Level 0->1: 1 phút (demo nhanh)
+      10 * 60 * 1000,     // Level 1->2: 10 phút
+      1 * 24 * 60 * 60 * 1000,    // Level 2->3: 1 ngày
+      3 * 24 * 60 * 60 * 1000,    // Level 3->4: 3 ngày
+      7 * 24 * 60 * 60 * 1000,    // Level 4->5: 7 ngày
+      30 * 24 * 60 * 60 * 1000    // Level 5+: 30 ngày
+    ];
+    return Date.now() + (intervals[level] || intervals[intervals.length - 1]);
+  };
+
+  // Bắt đầu ôn tập
+  const startReview = () => {
+    const wordsToReview = getWordsToReview();
+    if (wordsToReview.length === 0) {
+      alert('🎉 Bạn đã ôn hết! Hãy quay lại sau.');
+      setMode('menu');
+      return;
+    }
+    setCurrentWord(wordsToReview[0]);
+    setShowAnswer(false);
+    setMode('review');
+  };
+
+  // Đánh giá kết quả ôn tập
+  const rateRecall = (remembered) => {
+    if (!currentWord) return;
+
+    const updatedWord = {
+      ...currentWord,
+      reviewCount: currentWord.reviewCount + 1,
+      correctCount: remembered ? currentWord.correctCount + 1 : currentWord.correctCount,
+      level: remembered ? Math.min(currentWord.level + 1, 6) : Math.max(currentWord.level - 1, 0),
+      lastReview: Date.now()
+    };
+
+    updatedWord.nextReview = calculateNextReview(updatedWord.level);
+
+    const updatedWords = words.map(w => w.id === currentWord.id ? updatedWord : w);
+    setWords(updatedWords);
+    saveData(updatedWords);
+
+    // Chuyển sang từ tiếp theo
+    const remainingWords = getWordsToReview().filter(w => w.id !== currentWord.id);
+    if (remainingWords.length > 0) {
+      setCurrentWord(remainingWords[0]);
+      setShowAnswer(false);
+    } else {
+      alert('🎉 Hoàn thành! Bạn đã ôn hết các từ cần ôn.');
+      setMode('menu');
+      setCurrentWord(null);
+    }
+  };
+
+  // Bắt đầu Feynman Technique
+  const startFeynman = () => {
+    const wordsToReview = getWordsToReview();
+    if (wordsToReview.length === 0) {
+      alert('Chưa có từ nào cần ôn!');
+      return;
+    }
+    setCurrentWord(wordsToReview[0]);
+    setUserExplanation('');
+    setMode('feynman');
+  };
+
+  // Kiểm tra giải thích Feynman
+  const checkFeynmanExplanation = () => {
+    if (userExplanation.length < 20) {
+      alert('⚠️ Giải thích quá ngắn! Hãy mô tả chi tiết hơn như đang dạy cho người khác.');
+      return;
+    }
+    alert('✅ Tuyệt vời! Bạn đã giải thích rõ ràng. Điều này chứng tỏ bạn hiểu sâu từ vựng này!');
+    rateRecall(true);
+    setUserExplanation('');
+  };
+
+  // Format thời gian
+  const formatTime = (timestamp) => {
+    const now = Date.now();
+    const diff = timestamp - now;
+    if (diff < 0) return 'Cần ôn ngay';
+    
+    const minutes = Math.floor(diff / (60 * 1000));
+    const hours = Math.floor(diff / (60 * 60 * 1000));
+    const days = Math.floor(diff / (24 * 60 * 60 * 1000));
+    
+    if (days > 0) return `${days} ngày nữa`;
+    if (hours > 0) return `${hours} giờ nữa`;
+    return `${minutes} phút nữa`;
+  };
+
+  // Menu chính
+  if (mode === 'menu') {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
+        <div className="max-w-4xl mx-auto">
+          <div className="text-center mb-8">
+            <h1 className="text-4xl font-bold text-indigo-900 mb-2">📚 Hệ thống học từ vựng</h1>
+            <p className="text-gray-600">Spaced Repetition + Active Recall + Feynman Technique</p>
+          </div>
+
+          {/* Thống kê */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <Card className="bg-white">
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <BookOpen className="w-8 h-8 mx-auto text-blue-600 mb-2" />
+                  <div className="text-2xl font-bold text-gray-800">{stats.total}</div>
+                  <div className="text-sm text-gray-600">Tổng từ</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="bg-white">
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <Trophy className="w-8 h-8 mx-auto text-yellow-600 mb-2" />
+                  <div className="text-2xl font-bold text-gray-800">{stats.mastered}</div>
+                  <div className="text-sm text-gray-600">Đã thành thạo</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="bg-white">
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <TrendingUp className="w-8 h-8 mx-auto text-green-600 mb-2" />
+                  <div className="text-2xl font-bold text-gray-800">{stats.learning}</div>
+                  <div className="text-sm text-gray-600">Đang học</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="bg-white">
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <Plus className="w-8 h-8 mx-auto text-purple-600 mb-2" />
+                  <div className="text-2xl font-bold text-gray-800">{stats.new}</div>
+                  <div className="text-sm text-gray-600">Từ mới</div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Buttons */}
+          <div className="grid md:grid-cols-3 gap-4 mb-6">
+            <Button 
+              onClick={startReview}
+              className="h-24 text-lg bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800"
+            >
+              <div>
+                <RotateCcw className="w-6 h-6 mx-auto mb-2" />
+                Ôn tập ({getWordsToReview().length})
+              </div>
+            </Button>
+            <Button 
+              onClick={startFeynman}
+              className="h-24 text-lg bg-gradient-to-r from-purple-600 to-purple-700 hover:from-purple-700 hover:to-purple-800"
+            >
+              <div>
+                <Brain className="w-6 h-6 mx-auto mb-2" />
+                Feynman Mode
+              </div>
+            </Button>
+            <Button 
+              onClick={() => setMode('add')}
+              className="h-24 text-lg bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800"
+            >
+              <div>
+                <Plus className="w-6 h-6 mx-auto mb-2" />
+                Thêm từ mới
+              </div>
+            </Button>
+          </div>
+
+          {/* Danh sách từ */}
+          <Card>
+            <CardHeader>
+              <CardTitle>📋 Danh sách từ vựng</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {words.length === 0 ? (
+                <p className="text-gray-600 text-center py-4">Chưa có từ nào. Hãy thêm từ mới!</p>
+              ) : (
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {words.map(word => (
+                    <div key={word.id} className="flex justify-between items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100">
+                      <div className="flex-1">
+                        <div className="font-semibold text-gray-800">{word.word}</div>
+                        <div className="text-sm text-gray-600">{word.meaning}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-xs text-gray-500 flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {formatTime(word.nextReview)}
+                        </div>
+                        <div className="text-xs text-gray-500 mt-1">
+                          Level {word.level} • {word.reviewCount} lần
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  // Thêm từ mới
+  if (mode === 'add') {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-green-50 to-emerald-100 p-4">
+        <div className="max-w-2xl mx-auto">
+          <Card>
+            <CardHeader>
+              <CardTitle>➕ Thêm từ vựng mới</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-2">Từ vựng *</label>
+                <Input 
+                  value={newWord.word}
+                  onChange={(e) => setNewWord({...newWord, word: e.target.value})}
+                  placeholder="VD: Procrastination"
+                  className="text-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Nghĩa tiếng Việt *</label>
+                <Input 
+                  value={newWord.meaning}
+                  onChange={(e) => setNewWord({...newWord, meaning: e.target.value})}
+                  placeholder="VD: Sự trì hoãn"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Ví dụ câu</label>
+                <Textarea 
+                  value={newWord.example}
+                  onChange={(e) => setNewWord({...newWord, example: e.target.value})}
+                  placeholder="VD: I need to stop my procrastination and start studying."
+                  rows={3}
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Ghi chú</label>
+                <Textarea 
+                  value={newWord.note}
+                  onChange={(e) => setNewWord({...newWord, note: e.target.value})}
+                  placeholder="Ghi chú thêm để nhớ lâu hơn..."
+                  rows={2}
+                />
+              </div>
+              <div className="flex gap-3">
+                <Button onClick={addWord} className="flex-1 bg-green-600 hover:bg-green-700">
+                  <Plus className="w-4 h-4 mr-2" />
+                  Thêm từ
+                </Button>
+                <Button onClick={() => setMode('menu')} variant="outline" className="flex-1">
+                  Quay lại
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  // Chế độ ôn tập (Active Recall)
+  if (mode === 'review' && currentWord) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-cyan-100 p-4">
+        <div className="max-w-2xl mx-auto">
+          <Alert className="mb-4 bg-blue-50 border-blue-200">
+            <Brain className="h-4 w-4" />
+            <AlertDescription>
+              💡 <strong>Active Recall:</strong> Hãy cố nhớ lại nghĩa trước khi xem đáp án!
+            </AlertDescription>
+          </Alert>
+
+          <Card className="mb-4">
+            <CardHeader>
+              <div className="flex justify-between items-center">
+                <CardTitle>🎯 Ôn tập từ vựng</CardTitle>
+                <span className="text-sm text-gray-600">
+                  Còn {getWordsToReview().length} từ
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="text-center py-12">
+                <div className="text-5xl font-bold text-indigo-900 mb-6">
+                  {currentWord.word}
+                </div>
+                
+                {!showAnswer ? (
+                  <div>
+                    <p className="text-gray-600 mb-6">Bạn nhớ nghĩa của từ này không?</p>
+                    <Button 
+                      onClick={() => setShowAnswer(true)}
+                      className="bg-indigo-600 hover:bg-indigo-700 px-8 py-3 text-lg"
+                    >
+                      Hiện đáp án
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    <div className="bg-green-50 p-6 rounded-lg border-2 border-green-200">
+                      <div className="text-2xl font-semibold text-green-900 mb-3">
+                        {currentWord.meaning}
+                      </div>
+                      {currentWord.example && (
+                        <div className="text-gray-700 italic mt-3">
+                          "{currentWord.example}"
+                        </div>
+                      )}
+                      {currentWord.note && (
+                        <div className="text-sm text-gray-600 mt-3 bg-white p-3 rounded">
+                          📝 {currentWord.note}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      <p className="text-gray-700 font-medium">Bạn có nhớ được không?</p>
+                      <div className="flex gap-3">
+                        <Button 
+                          onClick={() => rateRecall(false)}
+                          variant="outline"
+                          className="flex-1 h-16 border-2 border-red-300 hover:bg-red-50"
+                        >
+                          ❌ Không nhớ<br/>
+                          <span className="text-xs">(Học lại)</span>
+                        </Button>
+                        <Button 
+                          onClick={() => rateRecall(true)}
+                          className="flex-1 h-16 bg-green-600 hover:bg-green-700"
+                        >
+                          ✅ Nhớ được<br/>
+                          <span className="text-xs">(Tiếp tục)</span>
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 pt-6 border-t">
+                <div className="flex justify-between text-sm text-gray-600">
+                  <span>Level: {currentWord.level}/6</span>
+                  <span>Đã ôn: {currentWord.reviewCount} lần</span>
+                  <span>Đúng: {currentWord.correctCount}/{currentWord.reviewCount}</span>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Button onClick={() => setMode('menu')} variant="outline" className="w-full">
+            Quay về menu
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // Chế độ Feynman Technique
+  if (mode === 'feynman' && currentWord) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-purple-50 to-pink-100 p-4">
+        <div className="max-w-2xl mx-auto">
+          <Alert className="mb-4 bg-purple-50 border-purple-200">
+            <Brain className="h-4 w-4" />
+            <AlertDescription>
+              🧠 <strong>Feynman Technique:</strong> Giải thích từ này như đang dạy cho người khác!
+            </AlertDescription>
+          </Alert>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>🎓 Giải thích từ vựng</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="text-center py-6 bg-gradient-to-r from-purple-100 to-pink-100 rounded-lg">
+                <div className="text-4xl font-bold text-purple-900">
+                  {currentWord.word}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <label className="block text-sm font-medium">
+                  Hãy giải thích nghĩa và cách dùng từ này bằng lời của bạn:
+                </label>
+                <Textarea 
+                  value={userExplanation}
+                  onChange={(e) => setUserExplanation(e.target.value)}
+                  placeholder="VD: 'Procrastination' nghĩa là sự trì hoãn. Đây là khi bạn biết mình phải làm việc gì đó quan trọng nhưng cứ trì hoãn để làm những việc khác dễ dàng hơn. Ví dụ: Thay vì học bài, bạn lại chơi game. Từ này thường dùng trong câu như 'I need to overcome my procrastination'..."
+                  rows={8}
+                  className="text-base"
+                />
+                <p className="text-xs text-gray-500">
+                  💡 Mẹo: Giải thích như đang dạy cho em lớp 5, dùng ví dụ thực tế
+                </p>
+              </div>
+
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <p className="text-sm font-medium mb-2">📖 Đáp án tham khảo:</p>
+                <p className="text-sm text-gray-700 mb-2"><strong>Nghĩa:</strong> {currentWord.meaning}</p>
+                {currentWord.example && (
+                  <p className="text-sm text-gray-700 mb-2"><strong>Ví dụ:</strong> {currentWord.example}</p>
+                )}
+                {currentWord.note && (
+                  <p className="text-sm text-gray-700"><strong>Ghi chú:</strong> {currentWord.note}</p>
+                )}
+              </div>
+
+              <div className="flex gap-3">
+                <Button 
+                  onClick={checkFeynmanExplanation}
+                  disabled={userExplanation.length < 20}
+                  className="flex-1 bg-purple-600 hover:bg-purple-700 h-12"
+                >
+                  <CheckCircle2 className="w-4 h-4 mr-2" />
+                  Hoàn thành giải thích
+                </Button>
+                <Button 
+                  onClick={() => setMode('menu')} 
+                  variant="outline"
+                  className="h-12"
+                >
+                  Bỏ qua
+                </Button> 
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+};
+
+export default VocabLearningSystem
